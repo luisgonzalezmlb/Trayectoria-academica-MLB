@@ -1,0 +1,26 @@
+# Dashboard principal (actualizar_dashboard.py)
+beautifulsoup4
+html5lib
+pandas
+pdfplumber
+openpyxl
+xlrd
+gspread   # lectura en vivo de JEG desde Google Sheets; requiere credenciales OAuth en ~/.config/gspread/
+
+# Generador de calendarios (generar_calendario.py)
+fpdf2
+
+# Scripts de descarga (descargar_actas_napsis.py, descargar_detalle_napsis.py)
+# Requiere instalación adicional una sola vez:
+#   pip install playwright
+#   playwright install chromium
+playwright
+
+# Detección del correo de "reporte listo" (script/gmail_napsis.py), usado
+# por descargar_actas_napsis.py para archivo 4/5 de Actas, que NAPSIS
+# entrega por correo en vez de descarga directa; requiere credenciales
+# OAuth en ~/.config/napsis_gmail/credentials.json (ver docstring de
+# gmail_napsis.py)
+google-api-python-client
+google-auth-httplib2
+google-auth-oauthlib
