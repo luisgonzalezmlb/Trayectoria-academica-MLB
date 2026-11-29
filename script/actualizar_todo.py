@@ -53,6 +53,13 @@ def correr(nombre: str, args: list[str], log) -> bool:
     proc = subprocess.run(
         [PYTHON, *args], cwd=SCRIPT_DIR,
         capture_output=True, text=True, encoding="utf-8", errors="replace",
+        stdin=subprocess.DEVNULL,
+        # Sin stdin propio, un input() del subproceso (p. ej. el "Presiona
+        # Enter para cerrar el navegador" de descargar_actas_napsis.py)
+        # recibe EOF de inmediato en vez de quedar esperando una tecla que
+        # nunca llega — la salida de este subproceso queda capturada en
+        # silencio (no se ve en vivo), así que ese prompt invisible parecía
+        # un cuelgue.
     )
     dur = time.time() - inicio
     ok = proc.returncode == 0
