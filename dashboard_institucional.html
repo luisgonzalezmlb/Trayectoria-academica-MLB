@@ -2255,10 +2255,11 @@ function printSeguimiento() {
 }
 
 // ── Progreso (dentro de Seguimiento): Sem.1→Sem.2 del año en curso, o año a año ──
-let _segProgModo  = 'sem';   // 'sem' | 'anio' | 'tendencia'
+let _segProgModo  = 'tendencia';   // 'tendencia' | 'sem' | 'anio'
 let _segProgCurso = 'all';
 let _segProgFiltPie     = false;
 let _segProgFiltTutoria = false;
+let _segProgFiltVar     = 'all';   // 'all' | 'suben' | 'bajan' — variación general del estudiante
 let _segProgDetalleSort = 'peor';   // 'peor' (mayor caída primero) | 'mejor' (mayor mejora primero) | 'alfa'
 let _segProgDetalleAsig = 'all';    // 'all' (agrupado por estudiante) | label de una asignatura (tabla plana)
 const PROG_UMBRAL_LEVE   = 0.1;  // |delta| bajo esto = estable
@@ -2367,6 +2368,48 @@ function setSegProgTutoria(btn) {
   _segProgFiltTutoria = !_segProgFiltTutoria;
   if(btn) btn.classList.toggle('active', _segProgFiltTutoria);
   _renderSegProgresoBody();
+}
+
+// Filtro de variación general (avgDelta del estudiante): ver solo quiénes subieron o solo quiénes
+// bajaron, en vez de ordenar a todos. Afecta heatmap, ranking y detalle por curso por igual.
+function setSegProgFiltVar(val, btn) {
+  _segProgFiltVar = val;
+  document.querySelectorAll('#seg-prog-filt-var .filter-btn').forEach(b=>b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  _renderSegProgresoBody();
+}
+
+// Trayectoria DIA del estudiante (todos los años/períodos con datos) — se muestra junto al detalle
+// de notas al expandir un estudiante en Progreso, para cruzar su tendencia de notas con DIA.
+function _segProgDiaMini(s) {
+  const _diaAvg = obj => obj && Object.keys(obj).length
+    ? +(Object.values(obj).reduce((a,b)=>a+b,0)/Object.values(obj).length).toFixed(1)
+    : null;
+  const diaYears = Object.keys(s.dia||{}).map(Number).sort((a,b)=>a-b);
+  const pts = [];
+  diaYears.forEach(yr => {
+    _DIA_PERIODO_KEYS.forEach(pkey => {
+      const lec = _diaAvg(s.dia[yr]?.[pkey]?.lectura);
+      const mat = _diaAvg(s.dia[yr]?.[pkey]?.matematica);
+      if(lec != null || mat != null) pts.push({ label:`${_DIA_SHORT[pkey]} ${yr}`, lec, mat });
+    });
+  });
+  if(!pts.length) return '';
+  const cell = v => v == null
+    ? '<td style="text-align:center;color:var(--muted);font-size:11px">—</td>'
+    : `<td style="text-align:center;font-family:var(--mono);font-weight:600;color:${diaColor(v)}">${v}%</td>`;
+  return `<div style="margin-top:10px">
+    <div style="font-size:10px;font-family:var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px">Progreso DIA</div>
+    <div style="overflow-x:auto">
+      <table class="std-table" style="font-size:11px">
+        <thead><tr><th style="text-align:left">Eval.</th>${pts.map(p=>`<th>${p.label}</th>`).join('')}</tr></thead>
+        <tbody>
+          <tr><td style="white-space:nowrap">Lectura</td>${pts.map(p=>cell(p.lec)).join('')}</tr>
+          <tr><td style="white-space:nowrap">Matemática</td>${pts.map(p=>cell(p.mat)).join('')}</tr>
+        </tbody>
+      </table>
+    </div>
+  </div>`;
 }
 
 // Tabla detallada por asignatura (Sem.1/Sem.2/Final o equivalentes según el modo) — se muestra
@@ -2478,6 +2521,7 @@ function _renderSegProgresoDetalleCurso(rows) {
             <tbody>${trs}</tbody>
           </table>
         </div>
+        ${_segProgDiaMini(r.s)}
       </div>
     </div>`;
   }).join('');
@@ -2489,11 +2533,12 @@ function _buildSegProgresoShell() {
     .map(c => `<option value="${c.gen}">${c.grade_name}</option>`).join('');
   document.getElementById('seg-progreso-view').innerHTML = `
     <div class="card mb24" style="background:var(--surface);border:1px solid var(--border);font-size:12px;padding:14px 18px">
-      Compara el desempeño de cada estudiante y curso entre dos períodos: <strong>Sem. 1 → Sem. 2</strong> (evaluaciones
-      del año en curso), <strong>año a año</strong> (nota final del año anterior vs. la actual, por asignatura en común)
-      o <strong>tendencia</strong> dentro del semestre que está en curso — primera mitad de las evaluaciones registradas
-      vs. la segunda mitad, para detectar una caída de promedio antes de que termine el semestre. Al elegir un curso
-      específico, el ranking se reemplaza por el detalle de cada asignatura con sus promedios.
+      Compara el desempeño de cada estudiante y curso entre tres períodos: <strong>tendencia</strong> dentro del semestre
+      que está en curso — primera mitad de las evaluaciones registradas vs. la segunda mitad, para detectar una caída
+      de promedio antes de que termine el semestre —, <strong>Sem. 1 → Sem. 2</strong> (evaluaciones del año en curso)
+      o <strong>año a año</strong> (nota final del año anterior vs. la actual, por asignatura en común). Al elegir un
+      curso específico, el ranking se reemplaza por el detalle de cada asignatura con sus promedios y, por estudiante,
+      su progreso en DIA.
       <span style="color:var(--green);margin-left:8px">● Mejora</span>
       <span style="color:var(--muted);margin-left:8px">● Estable</span>
       <span style="color:var(--red);margin-left:8px">● Retrocede</span>
@@ -2503,9 +2548,9 @@ function _buildSegProgresoShell() {
         <span style="font-size:10px;font-family:var(--mono);color:var(--muted);
           text-transform:uppercase;letter-spacing:1px">Período</span>
         <div style="display:flex;gap:4px;flex-wrap:wrap" id="seg-prog-modo">
-          <button class="filter-btn active" onclick="setSegProgModo('sem',this)">Sem. 1 → Sem. 2</button>
+          <button class="filter-btn active" onclick="setSegProgModo('tendencia',this)">Tendencia (semestre en curso)</button>
+          <button class="filter-btn" onclick="setSegProgModo('sem',this)">Sem. 1 → Sem. 2</button>
           <button class="filter-btn" onclick="setSegProgModo('anio',this)">Año a año</button>
-          <button class="filter-btn" onclick="setSegProgModo('tendencia',this)">Tendencia (semestre en curso)</button>
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px">
@@ -2516,6 +2561,15 @@ function _buildSegProgresoShell() {
           <option value="all">Todos los cursos</option>
           ${cursoOpts}
         </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <span style="font-size:10px;font-family:var(--mono);color:var(--muted);
+          text-transform:uppercase;letter-spacing:1px">Variación</span>
+        <div style="display:flex;gap:4px;flex-wrap:wrap" id="seg-prog-filt-var">
+          <button class="filter-btn active" onclick="setSegProgFiltVar('all',this)">Todos</button>
+          <button class="filter-btn" onclick="setSegProgFiltVar('suben',this)">Subieron</button>
+          <button class="filter-btn" onclick="setSegProgFiltVar('bajan',this)">Bajaron</button>
+        </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px">
         <span style="font-size:10px;font-family:var(--mono);color:var(--muted);
@@ -2535,10 +2589,11 @@ function _buildSegProgresoShell() {
       <div class="card-title" id="seg-prog-ranking-title">Estudiantes — mayor variación</div>
       <div id="seg-prog-ranking"></div>
     </div>`;
-  _segProgModo = 'sem';
+  _segProgModo = 'tendencia';
   _segProgCurso = 'all';
   _segProgFiltPie = false;
   _segProgFiltTutoria = false;
+  _segProgFiltVar = 'all';
   _segProgDetalleSort = 'peor';
   _segProgDetalleAsig = 'all';
   _renderSegProgresoBody();
@@ -2552,6 +2607,8 @@ function _renderSegProgresoBody() {
   if(_segProgCurso !== 'all') rows = rows.filter(r => String(r.gen) === String(_segProgCurso));
   if(_segProgFiltPie) rows = rows.filter(r => r.s.pie?.activo);
   if(_segProgFiltTutoria) rows = rows.filter(r => _tieneTutoria(r.s));
+  if(_segProgFiltVar === 'suben') rows = rows.filter(r => r.avgDelta >  PROG_UMBRAL_LEVE);
+  if(_segProgFiltVar === 'bajan') rows = rows.filter(r => r.avgDelta < -PROG_UMBRAL_LEVE);
 
   const periodLabel = _segProgModo === 'anio' ? 'año a año'
                      : _segProgModo === 'tendencia' ? 'tendencia dentro del semestre en curso'
