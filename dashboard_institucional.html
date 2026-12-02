@@ -156,6 +156,9 @@
 .dia-bar-fill { height:10px;border-radius:3px;transition:width .4s; }
 .dia-val { width:38px;text-align:right;font-family:var(--mono);font-size:11px;
   color:var(--text); }
+.dia-nivel-dist { display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;padding-top:8px;
+  border-top:1px dashed var(--border);font-family:var(--mono);font-size:11px; }
+.dia-nivel-card:hover { background:var(--surface); }
 .tray-chart-wrap { position:relative;height:260px; }
 .student-profile { display:none; }
 .student-profile.active { display:block; }
@@ -438,6 +441,63 @@ function diaColor(v) {
   if(v<60) return 'var(--yellow)';
   if(v<80) return 'var(--accent)';
   return 'var(--green)';
+}
+
+// Niveles de logro DIA (mismo umbral del semáforo: diaColor/DIA_UMBRAL).
+const _DIA_NIVEL_DEFS = [
+  {key:'grave',      label:'Desc. grave',    max:40},
+  {key:'desc',       label:'Descendido',     max:60},
+  {key:'desarrollo', label:'En desarrollo',  max:80},
+  {key:'logrado',    label:'Logrado',        max:101},
+];
+function _diaNivelLabel(v) {
+  if(v===null||v===undefined) return '—';
+  return _DIA_NIVEL_DEFS.find(d => v < d.max).label;
+}
+function _diaNivelKey(v) {
+  return _DIA_NIVEL_DEFS.find(d => v < d.max).key;
+}
+const _diaAvg = obj => obj && Object.keys(obj).length
+  ? +(Object.values(obj).reduce((a,b)=>a+b,0)/Object.values(obj).length).toFixed(1)
+  : null;
+
+// Agrupa los estudiantes de un curso por nivel de logro DIA (período/asignatura
+// dados), usando el mismo promedio por-estudiante que ya se usa en Trayectoria
+// (buildDiaSepaTrayCurso) — ver prompt.md → DIA → Trazabilidad para el porqué
+// de reutilizar el promedio plano también en Diagnóstico·Matemática.
+function _diaNivelGroups(students, pkey, materia) {
+  const groups = {grave:[], desc:[], desarrollo:[], logrado:[]};
+  (students||[]).forEach(s => {
+    const avg = _diaAvg(s.dia?.[CUR_YEAR]?.[pkey]?.[materia]);
+    if(avg === null) return;
+    groups[_diaNivelKey(avg)].push({s, avg});
+  });
+  Object.values(groups).forEach(arr => arr.sort((a,b) => a.s.nombre.localeCompare(b.s.nombre)));
+  return groups;
+}
+
+// Línea compacta de distribución (cantidad y %) por nivel, para mostrar bajo
+// las barras de ejes en buildDiaCurso().
+function _diaNivelDistHtml(groups) {
+  const total = Object.values(groups).reduce((a,g) => a+g.length, 0);
+  if(!total) return '';
+  return '<div class="dia-nivel-dist">' + _DIA_NIVEL_DEFS.map(d => {
+    const n = groups[d.key].length;
+    const p = Math.round(n/total*100);
+    return `<span style="color:${diaColor(d.max-1)}">${n} (${p}%) ${d.label}</span>`;
+  }).join('') + '</div>';
+}
+
+// Nota NAPSIS del estudiante (año actual) en Lenguaje o Matemática — para
+// contrastar el nivel de logro DIA con el desempeño real en la asignatura.
+function _diaNotaAsignatura(s, materia) {
+  const nd = s.napsis[CUR_YEAR];
+  if(!nd) return null;
+  const re = materia === 'matematica' ? /^MATEM/i : /LENGUA|LENGUAJE/i;
+  const col = (nd.col_map||[]).find(c => !c.np && c.type === 'comun' && re.test(c.label));
+  if(!col) return null;
+  const v = nd.asignaturas ? nd.asignaturas[col.key] : undefined;
+  return (v===null||v===undefined) ? null : v;
 }
 
 function sepaColor(v, base) {
@@ -3103,7 +3163,7 @@ function renderCurso() {
       </div>`).join('')}
   </div>
 
-  <div id="curso-dia-card">${buildDiaCurso(curso)}</div>
+  <div id="curso-dia-card">${buildDiaCurso(curso, students, 'c')}</div>
   <div id="curso-tray-card"></div>
   `;
 
@@ -3140,7 +3200,9 @@ function buildRiskCard(s, lv, year, active_cols) {
   </div>`;
 }
 
-function buildDiaCurso(curso) {
+function buildDiaCurso(curso, students, ridPrefix) {
+  students = students || [];
+  ridPrefix = ridPrefix || 'c';
   const hasDia = _DIA_PERIODO_KEYS.some(p =>
     curso.dia?.[p]?.lectura || curso.dia?.[p]?.matematica
   );
@@ -3155,7 +3217,10 @@ function buildDiaCurso(curso) {
   const diagMatEjes = (oaCurso && oaCurso.por_eje && Object.keys(oaCurso.por_eje).length)
     ? oaCurso.por_eje : null;
 
-  const barHtml = (ejesObj, title) => {
+  // Caja clicable (Lectura o Matemática): barras por eje + línea de distribución
+  // de estudiantes por nivel de logro. Clic en cualquier parte de la caja (o de
+  // su par) despliega el panel combinado Lectura+Matemática de ese período.
+  const barHtml = (ejesObj, title, materia, pkey, panelId) => {
     if(!ejesObj || !Object.keys(ejesObj).length)
       return `<div class="card"><div class="card-title">${title}</div><div class="no-data">Sin datos</div></div>`;
     const bars = Object.entries(ejesObj).map(([eje,val]) => {
@@ -3166,19 +3231,80 @@ function buildDiaCurso(curso) {
         <span class="dia-val" style="color:${col}">${val}%</span>
       </div>`;
     }).join('');
-    return `<div class="card"><div class="card-title">${title}</div><div class="dia-bar-wrap">${bars}</div></div>`;
+    const distHtml = _diaNivelDistHtml(_diaNivelGroups(students, pkey, materia));
+    return `<div class="card dia-nivel-card" style="cursor:pointer" onclick="_diaNivelToggle('${panelId}',${curso.gen},'${pkey}')">
+      <div class="card-title">${title}</div>
+      <div class="dia-bar-wrap">${bars}</div>
+      ${distHtml}
+    </div>`;
   };
 
   return _DIA_PERIODO_KEYS
     .filter(p => curso.dia?.[p]?.lectura || curso.dia?.[p]?.matematica)
     .map(p => {
       const matEjes = (p === 'diagnostico' && diagMatEjes) ? diagMatEjes : curso.dia[p]?.matematica;
+      const panelId = `dia-nivel-panel-${ridPrefix}-${curso.gen}-${p}`;
       return `<div class="g2 mb24">
-        ${barHtml(curso.dia[p]?.lectura, `DIA ${_DIA_PERIODO_LABELS[p]} · Lectura · promedio por eje`)}
-        ${barHtml(matEjes, `DIA ${_DIA_PERIODO_LABELS[p]} · Matemática · promedio por eje`)}
-      </div>`;
+        ${barHtml(curso.dia[p]?.lectura, `DIA ${_DIA_PERIODO_LABELS[p]} · Lectura · promedio por eje`, 'lectura', p, panelId)}
+        ${barHtml(matEjes, `DIA ${_DIA_PERIODO_LABELS[p]} · Matemática · promedio por eje`, 'matematica', p, panelId)}
+      </div>
+      <div id="${panelId}" class="mb24" style="display:none"></div>`;
     })
     .join('');
+}
+
+// Despliega/oculta, bajo ambas asignaturas de un período DIA, los estudiantes
+// agrupados por nivel de logro con su nota real de Lenguaje/Matemática —
+// cruce directo entre el diagnóstico y el desempeño en la asignatura.
+function _diaNivelToggle(panelId, gen, pkey) {
+  const panel = document.getElementById(panelId);
+  if(!panel) return;
+  if(panel.style.display !== 'none') {
+    panel.style.display = 'none';
+    panel.innerHTML = '';
+    return;
+  }
+  const students = EST.filter(s => s.gen === gen && s.napsis[CUR_YEAR] && !s.retirado);
+  panel.innerHTML = _diaNivelPanelHtml(students, pkey);
+  panel.style.display = '';
+}
+
+function _diaNivelSubjCol(students, pkey, materia, label) {
+  const groups = _diaNivelGroups(students, pkey, materia);
+  const total = Object.values(groups).reduce((a,g) => a+g.length, 0);
+  if(!total) return `<div><div class="card-title">${label}</div><div class="no-data">Sin datos</div></div>`;
+  const body = _DIA_NIVEL_DEFS.map(def => {
+    const items = groups[def.key];
+    if(!items.length) return '';
+    const rows = items.map(({s, avg}) => {
+      const nota = _diaNotaAsignatura(s, materia);
+      return `<tr>
+        <td style="cursor:pointer" onclick="openStudent('${s.key}')">${s.nombre}</td>
+        <td style="text-align:center;font-family:var(--mono);font-size:11px;color:${diaColor(avg)}">${avg.toFixed(1)}%</td>
+        <td style="text-align:center;font-family:var(--mono);font-size:11px" class="${nc(nota)}">${ns(nota)}</td>
+      </tr>`;
+    }).join('');
+    return `<div style="margin-bottom:12px">
+      <div style="font-size:11px;font-family:var(--mono);font-weight:600;color:${diaColor(def.max-1)};margin-bottom:4px">
+        ${def.label} · ${items.length}
+      </div>
+      <table class="tbl" style="font-size:12px;width:100%"><thead><tr>
+        <th>Estudiante</th><th style="text-align:center;width:70px">DIA %</th><th style="text-align:center;width:70px">Nota</th>
+      </tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
+  }).join('');
+  return `<div><div class="card-title">${label}</div>${body}</div>`;
+}
+
+function _diaNivelPanelHtml(students, pkey) {
+  return `<div class="card">
+    <div class="card-title" style="margin-bottom:12px">Estudiantes por nivel de logro · DIA ${_DIA_PERIODO_LABELS[pkey]}</div>
+    <div class="g2">
+      ${_diaNivelSubjCol(students, pkey, 'lectura', 'Lectura')}
+      ${_diaNivelSubjCol(students, pkey, 'matematica', 'Matemática')}
+    </div>
+    <div class="table-note">Nota = promedio ${CUR_YEAR} en la asignatura (no del período DIA) · DIA % = promedio usado para clasificar el nivel</div>
+  </div>`;
 }
 
 // ── Trayectoria DIA + SEPA del curso con selección de estudiantes ──────────
@@ -4820,9 +4946,12 @@ function _diaResumenOpenCurso(gen) {
   if(!c) { panel.innerHTML = ''; return; }
 
   // Reutiliza buildDiaCurso() (pestaña Cursos): una fila de casillas Lectura/Matemática
-  // por cada período DIA (Diagnóstico, Monitoreo, Cierre).
+  // por cada período DIA (Diagnóstico, Monitoreo, Cierre). Prefijo 'r' (Resultados)
+  // para no colisionar con los ids de panel de distribución que genera la misma
+  // función en la pestaña Cursos ('c') cuando ambas quedan montadas a la vez.
+  const diaStudents = EST.filter(s => s.gen === gen && s.napsis[CUR_YEAR] && !s.retirado);
   panel.innerHTML = `
-    <div style="margin-top:12px">${buildDiaCurso(c)}</div>
+    <div style="margin-top:12px">${buildDiaCurso(c, diaStudents, 'r')}</div>
     <div class="card mb24" style="margin-top:12px">
       <div class="card-title">Trazabilidad de OA</div>
       <p style="font-size:12px;color:var(--muted);margin-bottom:14px">
@@ -4911,7 +5040,7 @@ function _diaArticCursoHtml(c, oaDescMap, ridPrefix) {
 
   sorted.forEach(([oa, pct]) => {
     const col      = diaColor(pct);
-    const label    = pct < 40 ? 'Desc. grave' : pct < 60 ? 'Descendido' : pct < 80 ? 'En desarrollo' : 'Logrado';
+    const label    = _diaNivelLabel(pct);
     const info     = c.oa_info && c.oa_info[oa];
     const descFull = (oaDescMap && oaDescMap[c.curso] && oaDescMap[c.curso][oa]) || '';
     const hasDet   = !!(descFull || (Array.isArray(info?.prev) && info.prev.length));
