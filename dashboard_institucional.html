@@ -3346,9 +3346,10 @@ function buildDiaCurso(curso, students, ridPrefix) {
   const diagMatEjes = (oaCurso && oaCurso.por_eje && Object.keys(oaCurso.por_eje).length)
     ? oaCurso.por_eje : null;
 
-  // Caja clicable (Lectura o Matemática): barras por eje + línea de distribución
-  // de estudiantes por nivel de logro. Clic en cualquier parte de la caja (o de
-  // su par) despliega el panel combinado Lectura+Matemática de ese período.
+  // Caja (Lectura o Matemática): barras por eje y, solo si el período trae
+  // clasificación oficial de nivel de logro (Monitoreo/Cierre — Diagnóstico no
+  // la tiene), la fila de distribución de estudiantes. Esa fila es clicable y
+  // despliega el panel combinado Lectura+Matemática de ese período.
   const barHtml = (ejesObj, title, materia, pkey, panelId) => {
     if(!ejesObj || !Object.keys(ejesObj).length)
       return `<div class="card"><div class="card-title">${title}</div><div class="no-data">Sin datos</div></div>`;
@@ -3360,8 +3361,10 @@ function buildDiaCurso(curso, students, ridPrefix) {
         <span class="dia-val" style="color:${col}">${val}%</span>
       </div>`;
     }).join('');
-    const distHtml = _diaNivelDistHtml(_diaNivelGroups(students, pkey, materia));
-    return `<div class="card dia-nivel-card" style="cursor:pointer" onclick="_diaNivelToggle('${panelId}',${curso.gen},'${pkey}')">
+    const logroGroups = _diaLogroGroups(students, pkey, materia);
+    const distHtml = _diaLogroDistHtml(logroGroups);
+    const clickable = !!distHtml;
+    return `<div class="card${clickable ? ' dia-nivel-card' : ''}"${clickable ? ` style="cursor:pointer" onclick="_diaLogroToggle('${panelId}',${curso.gen},'${pkey}')"` : ''}>
       <div class="card-title">${title}</div>
       <div class="dia-bar-wrap">${bars}</div>
       ${distHtml}
@@ -3383,9 +3386,10 @@ function buildDiaCurso(curso, students, ridPrefix) {
 }
 
 // Despliega/oculta, bajo ambas asignaturas de un período DIA, los estudiantes
-// agrupados por nivel de logro con su nota real de Lenguaje/Matemática —
-// cruce directo entre el diagnóstico y el desempeño en la asignatura.
-function _diaNivelToggle(panelId, gen, pkey) {
+// agrupados por su nivel de logro OFICIAL con su nota real de Lenguaje/
+// Matemática — cruce directo entre el diagnóstico y el desempeño en la
+// asignatura.
+function _diaLogroToggle(panelId, gen, pkey) {
   const panel = document.getElementById(panelId);
   if(!panel) return;
   if(panel.style.display !== 'none') {
@@ -3394,27 +3398,27 @@ function _diaNivelToggle(panelId, gen, pkey) {
     return;
   }
   const students = EST.filter(s => s.gen === gen && s.napsis[CUR_YEAR] && !s.retirado);
-  panel.innerHTML = _diaNivelPanelHtml(students, pkey);
+  panel.innerHTML = _diaLogroPanelHtml(students, pkey);
   panel.style.display = '';
 }
 
-function _diaNivelSubjCol(students, pkey, materia, label) {
-  const groups = _diaNivelGroups(students, pkey, materia);
+function _diaLogroSubjCol(students, pkey, materia, label) {
+  const groups = _diaLogroGroups(students, pkey, materia);
   const total = Object.values(groups).reduce((a,g) => a+g.length, 0);
   if(!total) return `<div><div class="card-title">${label}</div><div class="no-data">Sin datos</div></div>`;
-  const body = _DIA_NIVEL_DEFS.map(def => {
+  const body = _DIA_LOGRO_DEFS.map(def => {
     const items = groups[def.key];
     if(!items.length) return '';
     const rows = items.map(({s, avg}) => {
       const nota = _diaNotaAsignatura(s, materia);
       return `<tr>
         <td style="cursor:pointer" onclick="openStudent('${s.key}')">${s.nombre}</td>
-        <td style="text-align:center;font-family:var(--mono);font-size:11px;color:${diaColor(avg)}">${avg.toFixed(1)}%</td>
+        <td style="text-align:center;font-family:var(--mono);font-size:11px;color:${avg!=null?diaColor(avg):'var(--muted)'}">${avg!=null?avg.toFixed(1)+'%':'—'}</td>
         <td style="text-align:center;font-family:var(--mono);font-size:11px" class="${nc(nota)}">${ns(nota)}</td>
       </tr>`;
     }).join('');
     return `<div style="margin-bottom:12px">
-      <div style="font-size:11px;font-family:var(--mono);font-weight:600;color:${diaColor(def.max-1)};margin-bottom:4px">
+      <div style="font-size:11px;font-family:var(--mono);font-weight:600;color:${def.color};margin-bottom:4px" title="${def.desc}">
         ${def.label} · ${items.length}
       </div>
       <table class="tbl" style="font-size:12px;width:100%"><thead><tr>
@@ -3425,14 +3429,14 @@ function _diaNivelSubjCol(students, pkey, materia, label) {
   return `<div><div class="card-title">${label}</div>${body}</div>`;
 }
 
-function _diaNivelPanelHtml(students, pkey) {
+function _diaLogroPanelHtml(students, pkey) {
   return `<div class="card">
-    <div class="card-title" style="margin-bottom:12px">Estudiantes por nivel de logro · DIA ${_DIA_PERIODO_LABELS[pkey]}</div>
+    <div class="card-title" style="margin-bottom:12px">Estudiantes por nivel de logro (oficial DIA) · ${_DIA_PERIODO_LABELS[pkey]}</div>
     <div class="g2">
-      ${_diaNivelSubjCol(students, pkey, 'lectura', 'Lectura')}
-      ${_diaNivelSubjCol(students, pkey, 'matematica', 'Matemática')}
+      ${_diaLogroSubjCol(students, pkey, 'lectura', 'Lectura')}
+      ${_diaLogroSubjCol(students, pkey, 'matematica', 'Matemática')}
     </div>
-    <div class="table-note">Nota = promedio ${CUR_YEAR} en la asignatura (no del período DIA) · DIA % = promedio usado para clasificar el nivel</div>
+    <div class="table-note">Nivel = clasificación oficial del reporte DIA (no un umbral calculado) · Nota = promedio ${CUR_YEAR} en la asignatura · DIA % = promedio del período, solo referencial</div>
   </div>`;
 }
 
