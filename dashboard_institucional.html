@@ -2482,25 +2482,25 @@ function _segProgStudentAnio(s) {
   return { s, gen:s.gen, items, avgDelta };
 }
 
-// Tendencia DENTRO del semestre que está en curso (alerta temprana, antes del cierre de semestre):
-// por asignatura, compara el promedio de la primera mitad de las evaluaciones registradas contra
-// la segunda mitad. El orden de las evaluaciones en Napsis no trae fecha, pero sí respeta el orden
-// real en que se tomaron, así que sirve como proxy de tiempo dentro del semestre. Se usa el
-// semestre 2 si ya tiene ≥2 evaluaciones (semestre en curso en la segunda mitad del año) y si no
-// el semestre 1 (primera mitad del año).
+// Tendencia del semestre en curso (alerta temprana, antes de que haya suficientes notas para el
+// modo "Sem. 1 → Sem. 2"): compara el promedio REAL del 1er semestre contra el promedio REAL del
+// 2do semestre, por asignatura — a diferencia de `_segProgStudentSem`, aquí basta con que el 2°
+// semestre tenga al menos 1 nota real (no exige PROG_MIN_EVALS) para calcular un delta: el valor es
+// intencionalmente una lectura temprana y puede ser ruidoso con pocas notas, no un resultado
+// cerrado. Decisión de Luis 2026-12-02: "prefiero que cambies el cálculo al promedio de cada
+// semestre real, porque me resulta intuitivo" — reemplaza la versión anterior que dividía las
+// evaluaciones de un solo semestre en dos mitades cronológicas (sin fecha real, solo orden de carga).
 function _segProgStudentTendencia(s) {
   const nd = s.napsis[CUR_YEAR];
   if(!nd) return null;
   const avg = a => a.reduce((x,y)=>x+y,0)/a.length;
   const items = (nd.col_map||[]).filter(c=>!c.np).map(c => {
     const ev = nd.evals?.[c.key];
-    const g2 = _segProgCleanGrades(ev?.['2']), g1 = _segProgCleanGrades(ev?.['1']);
-    const grades = g2.length >= PROG_MIN_EVALS ? g2 : (g1.length >= PROG_MIN_EVALS ? g1 : null);
-    if(!grades) return null;
-    const mid = Math.floor(grades.length/2);
-    const first = avg(grades.slice(0,mid)), second = avg(grades.slice(mid));
+    const g1 = _segProgCleanGrades(ev?.['1']), g2 = _segProgCleanGrades(ev?.['2']);
+    if(!g1.length || !g2.length) return null;   // sin al menos 1 nota real en cada semestre no hay tendencia que calcular
+    const sem1 = avg(g1), sem2 = avg(g2);
     const final = nd.asignaturas?.[c.key] ?? null;
-    return { label:c.label, short:c.short, first, second, final, delta:+(second-first).toFixed(2) };
+    return { label:c.label, short:c.short, sem1, sem2, final, delta:+(sem2-sem1).toFixed(2) };
   }).filter(Boolean);
   if(!items.length) return null;
   const avgDelta = +(items.reduce((a,i)=>a+i.delta,0)/items.length).toFixed(2);
@@ -2597,8 +2597,7 @@ function setSegProgDetalleAsig(val) {
 
 function _renderSegProgresoDetalleCurso(rows) {
   const headers = _segProgModo === 'anio' ? ['Año anterior','Año actual']
-                : _segProgModo === 'tendencia' ? ['1ª mitad','2ª mitad','Final']
-                : ['Sem. 1','Sem. 2','Final'];
+                : ['Sem. 1','Sem. 2','Final'];   // 'tendencia' y 'sem' comparten las mismas columnas
   const fmt = v => v == null ? '—' : v.toFixed(1);
 
   // Asignaturas disponibles en este curso (con el filtro de período/PIE/Tutoría ya aplicado)
@@ -2639,8 +2638,7 @@ function _renderSegProgresoDetalleCurso(rows) {
     });
     const trs = subjRows.map(({s, item}) => {
       const cells = _segProgModo === 'anio' ? [item.prev, item.cur]
-                  : _segProgModo === 'tendencia' ? [item.first, item.second, item.final]
-                  : [item.sem1, item.sem2, item.final];
+                  : [item.sem1, item.sem2, item.final];   // 'tendencia' y 'sem' comparten los mismos campos
       return `<tr>
         <td style="cursor:pointer;font-weight:600" onclick="openStudent('${s.key}')">${s.nombre}</td>
         ${cells.map(v=>`<td style="text-align:center;font-family:var(--mono)">${fmt(v)}</td>`).join('')}
@@ -2667,8 +2665,7 @@ function _renderSegProgresoDetalleCurso(rows) {
   const blocks = sortedRows.map(r => {
     const rid = `progstu-${r.s.key}`;
     const cellsOf = i => _segProgModo === 'anio' ? [i.prev, i.cur]
-                  : _segProgModo === 'tendencia' ? [i.first, i.second, i.final]
-                  : [i.sem1, i.sem2, i.final];
+                  : [i.sem1, i.sem2, i.final];   // 'tendencia' y 'sem' comparten los mismos campos
     const itemsSorted = [...r.items].sort((a,b) => a.delta - b.delta);
     // Fila "Promedio general": promedio de cada columna entre todas las asignaturas del estudiante
     // (el delta ya es r.avgDelta, calculado igual en _segProgStudent*) — mismo criterio que la fila
@@ -2717,12 +2714,12 @@ function _buildSegProgresoShell() {
     .map(c => `<option value="${c.gen}">${c.grade_name}</option>`).join('');
   document.getElementById('seg-progreso-view').innerHTML = `
     <div class="card mb24" style="background:var(--surface);border:1px solid var(--border);font-size:12px;padding:14px 18px">
-      Compara el desempeño de cada estudiante y curso entre tres períodos: <strong>tendencia</strong> dentro del semestre
-      que está en curso — primera mitad de las evaluaciones registradas vs. la segunda mitad, para detectar una caída
-      de promedio antes de que termine el semestre —, <strong>Sem. 1 → Sem. 2</strong> (evaluaciones del año en curso)
-      o <strong>año a año</strong> (nota final del año anterior vs. la actual, por asignatura en común). Al elegir un
-      curso específico, el ranking se reemplaza por el detalle de cada asignatura con sus promedios y, por estudiante,
-      su progreso en DIA.
+      Compara el desempeño de cada estudiante y curso entre tres períodos: <strong>tendencia</strong> (alerta temprana:
+      promedio del 1er semestre vs. el 2do semestre apenas este tiene alguna nota real, sin esperar a que haya
+      suficientes notas), <strong>Sem. 1 → Sem. 2</strong> (la misma comparación de forma más exigente, una vez que
+      ambos semestres tienen suficientes notas) o <strong>año a año</strong> (nota final del año anterior vs. la
+      actual, por asignatura en común). Al elegir un curso específico, el ranking se reemplaza por el detalle de cada
+      asignatura con sus promedios y, por estudiante, su progreso en DIA.
       <span style="color:var(--green);margin-left:8px">● Mejora</span>
       <span style="color:var(--muted);margin-left:8px">● Estable</span>
       <span style="color:var(--red);margin-left:8px">● Retrocede</span>
@@ -2795,7 +2792,7 @@ function _renderSegProgresoBody() {
   if(_segProgFiltVar === 'bajan') rows = rows.filter(r => r.avgDelta < -PROG_UMBRAL_LEVE);
 
   const periodLabel = _segProgModo === 'anio' ? 'año a año'
-                     : _segProgModo === 'tendencia' ? 'tendencia dentro del semestre en curso'
+                     : _segProgModo === 'tendencia' ? 'tendencia Sem. 1 → Sem. 2 (alerta temprana)'
                      : 'Sem. 1 → Sem. 2';
   document.getElementById('seg-prog-heatmap-title').textContent = `Progreso promedio por curso y asignatura · ${periodLabel}`;
   document.getElementById('seg-prog-ranking-title').textContent = _segProgCurso !== 'all'
