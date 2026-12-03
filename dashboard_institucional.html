@@ -1381,6 +1381,16 @@ function buildSalidasCard() {
 }
 
 // ── Trayectoria DIA + SEPA del colegio: promedio general + cursos ────────────
+// Nivel 1-12 de una generación (año de egreso) en un año dado — espejo de
+// grade_from_gen() en actualizar_dashboard.py.
+const GRADE_NAME_BY_NUM = {1:'1° Básico',2:'2° Básico',3:'3° Básico',4:'4° Básico',
+  5:'5° Básico',6:'6° Básico',7:'7° Básico',8:'8° Básico',
+  9:'I° Medio',10:'II° Medio',11:'III° Medio',12:'IV° Medio'};
+function gradeFromGen(gen, year) {
+  const g = 12 - (gen - year);
+  return (g >= 1 && g <= 12) ? g : null;
+}
+
 function buildColTrayCard() {
   const container = document.getElementById('col-tray-card');
   if(!container) return;
@@ -1395,6 +1405,108 @@ function buildColTrayCard() {
     cstMap[c.gen] = EST.filter(s => s.gen === c.gen && s.napsis[CUR_YEAR] && !s.retirado);
   });
   const allSts = Object.values(cstMap).flat();
+
+  // ── "Mismo curso": datos de TODAS las generaciones (incl. egresadas y
+  // retiradas) reindexados por nivel (1-12) en vez de año calendario ──────
+  const _cmDiaByGenGrade = {};
+  EST.forEach(s => {
+    Object.keys(s.dia || {}).forEach(yrStr => {
+      const yr = +yrStr;
+      const grade = gradeFromGen(s.gen, yr);
+      if(grade == null) return;
+      _DIA_PERIODO_KEYS.forEach(pkey => {
+        const lv = _diaAvg(s.dia[yr]?.[pkey]?.lectura);
+        const mv = _diaAvg(s.dia[yr]?.[pkey]?.matematica);
+        if(lv == null && mv == null) return;
+        if(!_cmDiaByGenGrade[s.gen]) _cmDiaByGenGrade[s.gen] = {};
+        if(!_cmDiaByGenGrade[s.gen][grade]) _cmDiaByGenGrade[s.gen][grade] = {};
+        if(!_cmDiaByGenGrade[s.gen][grade][pkey]) _cmDiaByGenGrade[s.gen][grade][pkey] = {lect:[], mat:[]};
+        const slot = _cmDiaByGenGrade[s.gen][grade][pkey];
+        if(lv != null) slot.lect.push(lv);
+        if(mv != null) slot.mat.push(mv);
+      });
+    });
+  });
+
+  const _cmSepaByGenGrade = {lenguaje:{}, matematica:{}};
+  ['lenguaje','matematica'].forEach(area => {
+    EST.forEach(s => {
+      const obj = (s.sepa && s.sepa[area]) || {};
+      Object.keys(obj).forEach(k => {
+        const yr = parseInt(k);
+        const v = obj[k];
+        if(!(yr >= 2022) || v == null) return;
+        const grade = gradeFromGen(s.gen, yr);
+        if(grade == null) return;
+        const suf = k.slice(-1); // 'P' (inicio) o 'F' (fin)
+        if(!_cmSepaByGenGrade[area][s.gen]) _cmSepaByGenGrade[area][s.gen] = {};
+        if(!_cmSepaByGenGrade[area][s.gen][grade]) _cmSepaByGenGrade[area][s.gen][grade] = {};
+        if(!_cmSepaByGenGrade[area][s.gen][grade][suf]) _cmSepaByGenGrade[area][s.gen][grade][suf] = [];
+        _cmSepaByGenGrade[area][s.gen][grade][suf].push(v);
+      });
+    });
+  });
+
+  const _cmGenSet = new Set([
+    ...Object.keys(_cmDiaByGenGrade).map(Number),
+    ...Object.keys(_cmSepaByGenGrade.lenguaje).map(Number),
+    ...Object.keys(_cmSepaByGenGrade.matematica).map(Number),
+  ]);
+  const _cmAllGens = [..._cmGenSet].sort((a,b)=>a-b);
+
+  // Puntos (nivel + hito) a mostrar: si hay generaciones seleccionadas, solo
+  // los niveles que ellas cubren; si no hay ninguna, el rango completo.
+  function _cmDiaPoints(selGens) {
+    const gens = selGens.size ? _cmAllGens.filter(g=>selGens.has(g)) : _cmAllGens;
+    const set = new Set();
+    gens.forEach(g => {
+      const byGrade = _cmDiaByGenGrade[g] || {};
+      Object.keys(byGrade).forEach(gr => {
+        Object.keys(byGrade[gr]).forEach(pkey => set.add(gr+'|'+pkey));
+      });
+    });
+    const pts = [...set].map(x => { const [gr,pkey]=x.split('|'); return {grade:+gr, pkey}; });
+    pts.sort((a,b)=> a.grade-b.grade || _DIA_PERIODO_KEYS.indexOf(a.pkey)-_DIA_PERIODO_KEYS.indexOf(b.pkey));
+    return pts;
+  }
+  function _cmDiaVal(gen, pt, key) {
+    const arr = _cmDiaByGenGrade[gen]?.[pt.grade]?.[pt.pkey]?.[key];
+    return arr && arr.length ? +(arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(1) : null;
+  }
+  function _cmDiaSchoolAvg(pt, key) {
+    const vals = [];
+    _cmAllGens.forEach(g => { const v = _cmDiaVal(g, pt, key); if(v != null) vals.push(v); });
+    return vals.length ? +(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1) : null;
+  }
+  function _cmSepaPoints(area, selGens) {
+    const data = _cmSepaByGenGrade[area];
+    const gens = selGens.size ? _cmAllGens.filter(g=>selGens.has(g)) : _cmAllGens;
+    const set = new Set();
+    gens.forEach(g => {
+      const byGrade = data[g] || {};
+      Object.keys(byGrade).forEach(gr => {
+        Object.keys(byGrade[gr]).forEach(suf => set.add(gr+'|'+suf));
+      });
+    });
+    const pts = [...set].map(x => { const [gr,suf]=x.split('|'); return {grade:+gr, suf}; });
+    pts.sort((a,b)=> a.grade-b.grade || (a.suf===b.suf ? 0 : (a.suf==='P' ? -1 : 1)));
+    return pts;
+  }
+  function _cmSepaVal(area, gen, pt) {
+    const arr = _cmSepaByGenGrade[area][gen]?.[pt.grade]?.[pt.suf];
+    return arr && arr.length ? Math.round(arr.reduce((a,b)=>a+b,0)/arr.length) : null;
+  }
+  function _cmSepaSchoolAvg(area, pt) {
+    const vals = [];
+    _cmAllGens.forEach(g => { const v = _cmSepaVal(area, g, pt); if(v != null) vals.push(v); });
+    return vals.length ? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length) : null;
+  }
+  function _cmGenStatus(g) {
+    const raw = 12 - (g - CUR_YEAR);
+    if(raw > 12) return 'Egresada';
+    if(raw < 1)  return 'Aún no ingresa';
+    return GRADE_NAME_BY_NUM[raw] + ' ' + CUR_YEAR;
+  }
 
   // ── DIA: timeline con todos los años ─────────────────────
   const diaYrsSet = new Set();
@@ -1423,9 +1535,9 @@ function buildColTrayCard() {
   const sLLbls = sLKeys.map(k=>k.replace('_P',' inicio').replace('_F',' fin'));
   const sGLbls = sGKeys.map(k=>k.replace('_P',' inicio').replace('_F',' fin'));
 
-  const hasDia   = diaPts.length > 0;
-  const hasSepaL = sLKeys.length > 0;
-  const hasSepaG = sGKeys.length > 0;
+  const hasDia   = diaPts.length > 0 || Object.keys(_cmDiaByGenGrade).length > 0;
+  const hasSepaL = sLKeys.length > 0 || Object.keys(_cmSepaByGenGrade.lenguaje).length > 0;
+  const hasSepaG = sGKeys.length > 0 || Object.keys(_cmSepaByGenGrade.matematica).length > 0;
 
   // ── MEDICIÓN DE AVANCE MATEMÁTICA: índice de ejes y habilidades (última medición) ───────
   const _maEjIdx = {}, _maHabIdx = {};
@@ -1529,40 +1641,28 @@ function buildColTrayCard() {
     (_maHabNames.length ? _sub('Por habilidad','chart-col-mahab') : '<div></div>') + '</div>';
 
   const _maTitle = hasMAcol ? ' · Medición matemática' : '';
+  const _showModeToggle = hasDia || hasSepaL || hasSepaG;
   container.innerHTML =
     '<div class="card mb24">' +
     '<div style="display:flex;align-items:center;margin-bottom:14px">' +
     '<span class="card-title" style="margin:0">Trayectoria DIA · SEPA' + _maTitle + ' · Colegio</span>' +
     '</div>' +
+    (_showModeToggle ?
+      '<div style="display:flex;gap:6px;margin-bottom:10px">' +
+      '<button class="filter-btn active" id="col-mode-tiempo" style="font-size:11px;padding:5px 12px">Por año</button>' +
+      '<button class="filter-btn" id="col-mode-curso" style="font-size:11px;padding:5px 12px">Mismo curso</button>' +
+      '</div>' +
+      '<div id="col-mode-hint" style="font-size:11px;color:var(--muted);margin-bottom:12px;max-width:640px">' +
+      'Eje horizontal por año/período; "Superponer" muestra la trayectoria de un curso puntual.</div>'
+      : '') +
     '<div id="col-ssel" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px;align-items:center">' +
     '<span style="font-size:11px;color:var(--muted);font-family:var(--mono);' +
     'text-transform:uppercase;letter-spacing:.5px;margin-right:2px">Superponer:</span>' +
+    '<span id="col-ssel-chips" style="display:flex;flex-wrap:wrap;gap:6px"></span>' +
     '</div>' + chartsHtml + '</div>';
 
-  // ── Chips por curso ───────────────────────────────────────
-  const colCharts = [];
-  const selEl = document.getElementById('col-ssel');
-  CURSOS.forEach((c, i) => {
-    const color = _CPAL[i % _CPAL.length];
-    const chip = document.createElement('button');
-    chip.className = 'dia-toggle';
-    chip.textContent = c.grade_name;
-    chip.title = c.grade_name + ' — Gen. ' + c.gen;
-    chip.style.cssText = 'font-size:10px;padding:3px 8px;border-color:'+color+';color:var(--text)';
-    chip.onclick = () => {
-      const on = chip.classList.toggle('active');
-      chip.style.cssText = on
-        ? 'font-size:10px;padding:3px 8px;background:'+color+';border-color:'+color+';color:#fff'
-        : 'font-size:10px;padding:3px 8px;border-color:'+color+';color:var(--text)';
-      colCharts.forEach(ch => {
-        const ds = ch.data.datasets[i+1];
-        if(ds) { ds.hidden = !on; ch.update(); }
-      });
-    };
-    selEl.appendChild(chip);
-  });
-
-  // ── Factory de gráfico ────────────────────────────────────
+  // ── Factory de gráfico (destruye y recrea el canvas en cada render) ──────
+  const _colChartReg = {};
   const _mkOpts = (mn,mx,step,sfx) => ({
     responsive:true, maintainAspectRatio:false,
     interaction:{mode:'index',intersect:false},
@@ -1576,61 +1676,159 @@ function buildColTrayCard() {
          ticks:{color:'#5a7a96',font:{size:10,family:'IBM Plex Mono'},stepSize:step,callback:v=>v+sfx}},
     },
   });
-
-  const _mkChart = (id, lbls, schAvg, perCourseFn, opts) => {
-    const cvs = document.getElementById(id);
-    if(!cvs) return;
-    const datasets = [
-      { label:'Promedio colegio', data:schAvg,
-         borderColor:'#1a3a5c', backgroundColor:'rgba(26,58,92,.13)',
-         borderWidth:3, pointRadius:5, pointHoverRadius:7, tension:.3 },
-      ...CURSOS.map((c,i) => ({
-        label:c.grade_name, data:perCourseFn(c),
-        borderColor:_CPAL[i%_CPAL.length], backgroundColor:'transparent',
-        borderWidth:1.5, pointRadius:3, tension:.3, hidden:true, borderDash:[5,3],
-      })),
-    ];
-    const ch = new Chart(cvs, {type:'line', data:{labels:lbls, datasets}, options:opts});
-    colCharts.push(ch);
-  };
-
   const diaOpts  = _mkOpts(0,100,20,'%');
   const sepaOpts = _mkOpts(450,850,50,'');
   const maOpts   = _mkOpts(0,100,20,'%');
   const diaLbls  = diaPts.map(p=>p.label);
 
-  if(hasDia) {
-    _mkChart('chart-col-dlec', diaLbls, schDiaL, c=>cDiaL[c.gen], diaOpts);
-    _mkChart('chart-col-dmat', diaLbls, schDiaM, c=>cDiaM[c.gen], diaOpts);
-  }
-  if(hasSepaL) _mkChart('chart-col-sleng', sLLbls, schSL, c=>cSL[c.gen], sepaOpts);
-  if(hasSepaG) _mkChart('chart-col-smat',  sGLbls, schSG, c=>cSG[c.gen], sepaOpts);
-  if(hasMAcol) {
-    if(_maEjNames.length) {
-      const schMaEj = _maEjNames.map(ej => {
-        const vs = _maEjIdx[ej];
-        return +(vs.reduce((s,x)=>s+x.pct,0)/vs.length).toFixed(1);
-      });
-      _mkChart('chart-col-maej', _maEjNames, schMaEj, c => {
-        return _maEjNames.map(ej => {
-          const entry = (_maEjIdx[ej]||[]).find(x=>x.gen===c.gen);
-          return entry ? +entry.pct.toFixed(1) : null;
-        });
-      }, maOpts);
+  const _colSeries = (label, data, colorIdx, visible) => ({
+    label, data,
+    borderColor:_CPAL[colorIdx % _CPAL.length], backgroundColor:'transparent',
+    borderWidth:1.5, pointRadius:3, tension:.3, hidden:!visible, borderDash:[5,3],
+  });
+  const _colMkChart = (id, lbls, schAvg, series, opts) => {
+    const cvs = document.getElementById(id);
+    if(!cvs) return;
+    if(_colChartReg[id]) _colChartReg[id].destroy();
+    const datasets = [
+      { label:'Promedio colegio', data:schAvg,
+         borderColor:'#1a3a5c', backgroundColor:'rgba(26,58,92,.13)',
+         borderWidth:3, pointRadius:5, pointHoverRadius:7, tension:.3 },
+      ...series,
+    ];
+    _colChartReg[id] = new Chart(cvs, {type:'line', data:{labels:lbls, datasets}, options:opts});
+  };
+
+  // ── Estado de selección (independiente por modo) ──────────────────────
+  let _colTrayMode = 'tiempo';
+  const _colSelCursos = new Set();   // modo 'tiempo' — gen de cursos 2026
+  const _colSelGensCM = new Set();   // modo 'curso'  — generaciones (año egreso)
+
+  function _renderDiaSepaMA() {
+    if(_colTrayMode === 'tiempo') {
+      if(hasDia) {
+        _colMkChart('chart-col-dlec', diaLbls, schDiaL,
+          CURSOS.map((c,i)=>_colSeries(c.grade_name, cDiaL[c.gen], i, _colSelCursos.has(c.gen))), diaOpts);
+        _colMkChart('chart-col-dmat', diaLbls, schDiaM,
+          CURSOS.map((c,i)=>_colSeries(c.grade_name, cDiaM[c.gen], i, _colSelCursos.has(c.gen))), diaOpts);
+      }
+      if(hasSepaL) _colMkChart('chart-col-sleng', sLLbls, schSL,
+        CURSOS.map((c,i)=>_colSeries(c.grade_name, cSL[c.gen], i, _colSelCursos.has(c.gen))), sepaOpts);
+      if(hasSepaG) _colMkChart('chart-col-smat', sGLbls, schSG,
+        CURSOS.map((c,i)=>_colSeries(c.grade_name, cSG[c.gen], i, _colSelCursos.has(c.gen))), sepaOpts);
+    } else {
+      const sel = _colSelGensCM;
+      const gensShown = sel.size ? _cmAllGens.filter(g=>sel.has(g)) : [];
+      if(hasDia) {
+        const ptsD = _cmDiaPoints(sel);
+        const lblsD = ptsD.map(p=>GRADE_NAME_BY_NUM[p.grade]+' '+_DIA_SHORT[p.pkey]);
+        _colMkChart('chart-col-dlec', lblsD, ptsD.map(p=>_cmDiaSchoolAvg(p,'lect')),
+          gensShown.map(g=>_colSeries('Gen. '+g, ptsD.map(p=>_cmDiaVal(g,p,'lect')), _cmAllGens.indexOf(g), true)), diaOpts);
+        _colMkChart('chart-col-dmat', lblsD, ptsD.map(p=>_cmDiaSchoolAvg(p,'mat')),
+          gensShown.map(g=>_colSeries('Gen. '+g, ptsD.map(p=>_cmDiaVal(g,p,'mat')), _cmAllGens.indexOf(g), true)), diaOpts);
+      }
+      if(hasSepaL) {
+        const ptsL = _cmSepaPoints('lenguaje', sel);
+        const lblsL = ptsL.map(p=>GRADE_NAME_BY_NUM[p.grade]+(p.suf==='P'?' inicio':' fin'));
+        _colMkChart('chart-col-sleng', lblsL, ptsL.map(p=>_cmSepaSchoolAvg('lenguaje',p)),
+          gensShown.map(g=>_colSeries('Gen. '+g, ptsL.map(p=>_cmSepaVal('lenguaje',g,p)), _cmAllGens.indexOf(g), true)), sepaOpts);
+      }
+      if(hasSepaG) {
+        const ptsG = _cmSepaPoints('matematica', sel);
+        const lblsG = ptsG.map(p=>GRADE_NAME_BY_NUM[p.grade]+(p.suf==='P'?' inicio':' fin'));
+        _colMkChart('chart-col-smat', lblsG, ptsG.map(p=>_cmSepaSchoolAvg('matematica',p)),
+          gensShown.map(g=>_colSeries('Gen. '+g, ptsG.map(p=>_cmSepaVal('matematica',g,p)), _cmAllGens.indexOf(g), true)), sepaOpts);
+      }
     }
-    if(_maHabNames.length) {
-      const schMaHab = _maHabNames.map(h => {
-        const vs = _maHabIdx[h];
-        return +(vs.reduce((s,x)=>s+x.pct,0)/vs.length).toFixed(1);
-      });
-      _mkChart('chart-col-mahab', _maHabNames, schMaHab, c => {
-        return _maHabNames.map(h => {
-          const entry = (_maHabIdx[h]||[]).find(x=>x.gen===c.gen);
-          return entry ? +entry.pct.toFixed(1) : null;
+
+    // Medición de avance: siempre por curso 2026 actual, ajena al modo "mismo curso"
+    if(hasMAcol) {
+      if(_maEjNames.length) {
+        const schMaEj = _maEjNames.map(ej => {
+          const vs = _maEjIdx[ej];
+          return +(vs.reduce((s,x)=>s+x.pct,0)/vs.length).toFixed(1);
         });
-      }, maOpts);
+        _colMkChart('chart-col-maej', _maEjNames, schMaEj,
+          CURSOS.map((c,i)=>_colSeries(c.grade_name, _maEjNames.map(ej => {
+            const entry = (_maEjIdx[ej]||[]).find(x=>x.gen===c.gen);
+            return entry ? +entry.pct.toFixed(1) : null;
+          }), i, _colSelCursos.has(c.gen))), maOpts);
+      }
+      if(_maHabNames.length) {
+        const schMaHab = _maHabNames.map(h => {
+          const vs = _maHabIdx[h];
+          return +(vs.reduce((s,x)=>s+x.pct,0)/vs.length).toFixed(1);
+        });
+        _colMkChart('chart-col-mahab', _maHabNames, schMaHab,
+          CURSOS.map((c,i)=>_colSeries(c.grade_name, _maHabNames.map(h => {
+            const entry = (_maHabIdx[h]||[]).find(x=>x.gen===c.gen);
+            return entry ? +entry.pct.toFixed(1) : null;
+          }), i, _colSelCursos.has(c.gen))), maOpts);
+      }
     }
   }
+
+  // ── Chips: cursos 2026 (modo 'tiempo') o generaciones (modo 'curso') ──
+  function _renderChips() {
+    const el = document.getElementById('col-ssel-chips');
+    if(!el) return;
+    el.innerHTML = '';
+    const mkChip = (label, title, color, on, onClick) => {
+      const chip = document.createElement('button');
+      chip.className = 'dia-toggle' + (on ? ' active' : '');
+      chip.textContent = label;
+      chip.title = title;
+      chip.style.cssText = on
+        ? 'font-size:10px;padding:3px 8px;background:'+color+';border-color:'+color+';color:#fff'
+        : 'font-size:10px;padding:3px 8px;border-color:'+color+';color:var(--text)';
+      chip.onclick = onClick;
+      el.appendChild(chip);
+    };
+    if(_colTrayMode === 'tiempo') {
+      CURSOS.forEach((c,i) => {
+        mkChip(c.grade_name, c.grade_name + ' — Gen. ' + c.gen, _CPAL[i % _CPAL.length],
+          _colSelCursos.has(c.gen), () => {
+            if(_colSelCursos.has(c.gen)) _colSelCursos.delete(c.gen); else _colSelCursos.add(c.gen);
+            _renderChips();
+            _renderDiaSepaMA();
+          });
+      });
+    } else if(!_cmAllGens.length) {
+      el.innerHTML = '<span style="font-size:11px;color:var(--muted);font-style:italic">' +
+        'Sin datos históricos por generación.</span>';
+    } else {
+      _cmAllGens.forEach((g,i) => {
+        mkChip('Gen. ' + g, 'Generación ' + g + ' — ' + _cmGenStatus(g), _CPAL[i % _CPAL.length],
+          _colSelGensCM.has(g), () => {
+            if(_colSelGensCM.has(g)) _colSelGensCM.delete(g); else _colSelGensCM.add(g);
+            _renderChips();
+            _renderDiaSepaMA();
+          });
+      });
+    }
+  }
+
+  if(_showModeToggle) {
+    const btnTiempo = document.getElementById('col-mode-tiempo');
+    const btnCurso  = document.getElementById('col-mode-curso');
+    const hint      = document.getElementById('col-mode-hint');
+    const setMode = mode => {
+      if(_colTrayMode === mode) return;
+      _colTrayMode = mode;
+      btnTiempo.classList.toggle('active', mode === 'tiempo');
+      btnCurso.classList.toggle('active', mode === 'curso');
+      hint.textContent = mode === 'curso'
+        ? 'Eje horizontal por nivel escolar (1° Básico → IV° Medio); se ajusta a las generaciones seleccionadas. Un tramo sin línea indica que esa generación no tiene datos en ese nivel.'
+        : 'Eje horizontal por año/período; "Superponer" muestra la trayectoria de un curso puntual.';
+      _renderChips();
+      _renderDiaSepaMA();
+    };
+    btnTiempo.onclick = () => setMode('tiempo');
+    btnCurso.onclick  = () => setMode('curso');
+  }
+
+  _renderChips();
+  _renderDiaSepaMA();
 }
 
 // ════════════════════════════════════════════════════════════
