@@ -397,6 +397,17 @@
     <button class="filter-btn active" id="btn-cal-evaluacion" onclick="setCalFiltro('evaluacion',this)">Evaluación</button>
     <button class="filter-btn active" id="btn-cal-salida" onclick="setCalFiltro('salida',this)">Salida pedagógica</button>
   </div>
+  <div class="card" id="cal-mini" style="max-width:340px;margin-bottom:16px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+      <button class="filter-btn" style="padding:4px 10px" onclick="_calCambiarMes(-1)">‹</button>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span id="cal-mini-label" style="font-family:var(--mono);font-size:12px;font-weight:600;"></span>
+        <span id="cal-mini-clear" style="display:none;cursor:pointer;color:var(--accent);font-size:11px;" onclick="_calSeleccionarDia(_calDiaSel)">✕ día</span>
+      </div>
+      <button class="filter-btn" style="padding:4px 10px" onclick="_calCambiarMes(1)">›</button>
+    </div>
+    <div id="cal-mini-grid"></div>
+  </div>
   <div style="margin-bottom:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="cal-filtro-tiempo">
     <span style="font-size:11px;font-family:var(--mono);color:var(--muted);
       letter-spacing:1px;text-transform:uppercase;">Cuándo</span>
@@ -8037,6 +8048,8 @@ function _printNF() {
 // ════════════════════════════════════════════════════════════
 let _calFiltros = {academico:true, evaluacion:true, salida:true};
 let _calFiltroTiempo = 'todas';   // 'todas' | 'futuras' | 'pasadas'
+let _calMesVista = {y: new Date().getFullYear(), m: new Date().getMonth()};
+let _calDiaSel = null;   // 'YYYY-MM-DD' o null
 
 function initCalendario() {
   const sel = document.getElementById('cal-curso-select');
@@ -8058,8 +8071,21 @@ function setCalFiltro(tipo, btn) {
 
 function setCalTiempo(val, btn) {
   _calFiltroTiempo = val;
+  _calDiaSel = null;
   document.querySelectorAll('#cal-filtro-tiempo .filter-btn').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
+  renderCalendario();
+}
+
+function _calCambiarMes(delta) {
+  _calMesVista.m += delta;
+  if(_calMesVista.m < 0) { _calMesVista.m = 11; _calMesVista.y--; }
+  else if(_calMesVista.m > 11) { _calMesVista.m = 0; _calMesVista.y++; }
+  renderCalendario();
+}
+
+function _calSeleccionarDia(iso) {
+  _calDiaSel = (_calDiaSel === iso) ? null : iso;
   renderCalendario();
 }
 
@@ -8079,18 +8105,78 @@ function _calCursoLabel(cursos) {
 const _CAL_BADGE = {academico:'badge-green', evaluacion:'badge-yellow', salida:'badge-red'};
 const _CAL_LABEL = {academico:'Académico', evaluacion:'Evaluación', salida:'Salida'};
 
-function renderCalendario() {
+function _calEventosBase() {
   const gradeSel = document.getElementById('cal-curso-select').value;
   const grade = gradeSel ? parseInt(gradeSel, 10) : null;
-  const hoy = new Date().toISOString().slice(0,10);
-  const eventos = CALENDARIO.filter(ev => {
+  return CALENDARIO.filter(ev => {
     if(!_calFiltros[ev.tipo_evento]) return false;
     if(!(grade === null || ev.cursos.length === 0 || ev.cursos.includes(grade))) return false;
-    const fin = ev.fecha_fin || ev.fecha;
-    if(_calFiltroTiempo === 'futuras' && fin < hoy) return false;
-    if(_calFiltroTiempo === 'pasadas' && fin >= hoy) return false;
     return true;
   });
+}
+
+function renderCalMini(base) {
+  const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+  const hoyISO = new Date().toISOString().slice(0,10);
+  const y = _calMesVista.y, m = _calMesVista.m;
+  document.getElementById('cal-mini-label').textContent = `${MESES[m]} ${y}`;
+  document.getElementById('cal-mini-clear').style.display = _calDiaSel ? 'inline' : 'none';
+
+  const diasEnMes = new Date(y, m+1, 0).getDate();
+  const mesIni = `${y}-${String(m+1).padStart(2,'0')}-01`;
+  const mesFin = `${y}-${String(m+1).padStart(2,'0')}-${String(diasEnMes).padStart(2,'0')}`;
+  const diasConEventos = {};
+  base.forEach(ev => {
+    const ini = ev.fecha < mesIni ? mesIni : ev.fecha;
+    const finEv = ev.fecha_fin || ev.fecha;
+    const fin = finEv > mesFin ? mesFin : finEv;
+    if(ini > fin) return;
+    let d = new Date(ini + 'T00:00:00');
+    const dFin = new Date(fin + 'T00:00:00');
+    while(d <= dFin) {
+      const iso = d.toISOString().slice(0,10);
+      (diasConEventos[iso] = diasConEventos[iso] || new Set()).add(ev.tipo_evento);
+      d.setDate(d.getDate()+1);
+    }
+  });
+
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
+  const colorVar = {academico:'--green', evaluacion:'--yellow', salida:'--red'};
+  let html = '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;font-size:10px;' +
+    'font-family:var(--mono);color:var(--muted);text-align:center;margin-bottom:4px">' +
+    ['L','M','M','J','V','S','D'].map(d => `<div>${d}</div>`).join('') + '</div>';
+  html += '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">';
+  for(let i=0; i<offset; i++) html += '<div></div>';
+  for(let dia=1; dia<=diasEnMes; dia++) {
+    const iso = `${y}-${String(m+1).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;
+    const tipos = diasConEventos[iso] ? Array.from(diasConEventos[iso]) : [];
+    const esHoy = iso === hoyISO, esSel = iso === _calDiaSel;
+    const bg = esSel ? 'var(--accent)' : 'transparent';
+    const color = esSel ? '#fff' : 'var(--text)';
+    const border = (esHoy && !esSel) ? '1px solid var(--accent)' : '1px solid transparent';
+    const dots = tipos.map(t => `<div style="width:5px;height:5px;border-radius:50%;background:var(${colorVar[t]})"></div>`).join('');
+    html += `<div onclick="_calSeleccionarDia('${iso}')" style="cursor:pointer;border-radius:6px;padding:4px 2px;
+      text-align:center;background:${bg};color:${color};border:${border}">
+      <div style="font-size:12px">${dia}</div>
+      <div style="display:flex;justify-content:center;gap:2px;height:6px">${dots}</div>
+    </div>`;
+  }
+  html += '</div>';
+  document.getElementById('cal-mini-grid').innerHTML = html;
+}
+
+function renderCalendario() {
+  const base = _calEventosBase();
+  renderCalMini(base);
+  const hoy = new Date().toISOString().slice(0,10);
+  const eventos = _calDiaSel
+    ? base.filter(ev => ev.fecha <= _calDiaSel && (ev.fecha_fin || ev.fecha) >= _calDiaSel)
+    : base.filter(ev => {
+        const fin = ev.fecha_fin || ev.fecha;
+        if(_calFiltroTiempo === 'futuras' && fin < hoy) return false;
+        if(_calFiltroTiempo === 'pasadas' && fin >= hoy) return false;
+        return true;
+      });
 
   const proximo = eventos.find(ev => ev.fecha >= hoy);
   document.getElementById('kpi-calendario').innerHTML = `
