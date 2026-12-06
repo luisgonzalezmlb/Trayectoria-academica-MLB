@@ -397,6 +397,13 @@
     <button class="filter-btn active" id="btn-cal-evaluacion" onclick="setCalFiltro('evaluacion',this)">Evaluación</button>
     <button class="filter-btn active" id="btn-cal-salida" onclick="setCalFiltro('salida',this)">Salida pedagógica</button>
   </div>
+  <div style="margin-bottom:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="cal-filtro-tiempo">
+    <span style="font-size:11px;font-family:var(--mono);color:var(--muted);
+      letter-spacing:1px;text-transform:uppercase;">Cuándo</span>
+    <button class="filter-btn active" onclick="setCalTiempo('todas',this)">Todas</button>
+    <button class="filter-btn" onclick="setCalTiempo('futuras',this)">Por venir</button>
+    <button class="filter-btn" onclick="setCalTiempo('pasadas',this)">Ya ocurridas</button>
+  </div>
   <div class="kpi-row" id="kpi-calendario"></div>
   <div id="calendario-content"></div>
 </div>
@@ -8029,6 +8036,7 @@ function _printNF() {
 // CALENDARIO (académico + evaluaciones + salidas pedagógicas)
 // ════════════════════════════════════════════════════════════
 let _calFiltros = {academico:true, evaluacion:true, salida:true};
+let _calFiltroTiempo = 'todas';   // 'todas' | 'futuras' | 'pasadas'
 
 function initCalendario() {
   const sel = document.getElementById('cal-curso-select');
@@ -8045,6 +8053,13 @@ function initCalendario() {
 function setCalFiltro(tipo, btn) {
   _calFiltros[tipo] = !_calFiltros[tipo];
   btn.classList.toggle('active', _calFiltros[tipo]);
+  renderCalendario();
+}
+
+function setCalTiempo(val, btn) {
+  _calFiltroTiempo = val;
+  document.querySelectorAll('#cal-filtro-tiempo .filter-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
   renderCalendario();
 }
 
@@ -8067,10 +8082,16 @@ const _CAL_LABEL = {academico:'Académico', evaluacion:'Evaluación', salida:'Sa
 function renderCalendario() {
   const gradeSel = document.getElementById('cal-curso-select').value;
   const grade = gradeSel ? parseInt(gradeSel, 10) : null;
-  const eventos = CALENDARIO.filter(ev =>
-    _calFiltros[ev.tipo_evento] && (grade === null || ev.cursos.length === 0 || ev.cursos.includes(grade)));
-
   const hoy = new Date().toISOString().slice(0,10);
+  const eventos = CALENDARIO.filter(ev => {
+    if(!_calFiltros[ev.tipo_evento]) return false;
+    if(!(grade === null || ev.cursos.length === 0 || ev.cursos.includes(grade))) return false;
+    const fin = ev.fecha_fin || ev.fecha;
+    if(_calFiltroTiempo === 'futuras' && fin < hoy) return false;
+    if(_calFiltroTiempo === 'pasadas' && fin >= hoy) return false;
+    return true;
+  });
+
   const proximo = eventos.find(ev => ev.fecha >= hoy);
   document.getElementById('kpi-calendario').innerHTML = `
     <div class="kpi"><div class="value ca">${eventos.length}</div><div class="desc">Eventos visibles</div></div>
