@@ -1426,6 +1426,20 @@ function gradeFromGen(gen, year) {
   return (g >= 1 && g <= 12) ? g : null;
 }
 
+// Mediciones SEPA que aplicó el colegio. Un resultado aislado (rendido en otro
+// establecimiento) se ve en la ficha del estudiante, pero no entra a curso/colegio.
+const SEPA_MIN_RENDIDOS = 20;
+function _sepaAplicada(k) {
+  if(!_sepaAplicada.set) {
+    const n = {};
+    EST.forEach(s => ['lenguaje','matematica'].forEach(a =>
+      Object.keys(s.sepa?.[a] ?? {}).forEach(x => (n[x] = n[x] || new Set()).add(s.key))));
+    _sepaAplicada.set = new Set(Object.keys(n).filter(x =>
+      parseInt(x) >= 2022 && n[x].size >= SEPA_MIN_RENDIDOS));
+  }
+  return _sepaAplicada.set.has(k);
+}
+
 function buildColTrayCard() {
   const container = document.getElementById('col-tray-card');
   if(!container) return;
@@ -1470,7 +1484,7 @@ function buildColTrayCard() {
       Object.keys(obj).forEach(k => {
         const yr = parseInt(k);
         const v = obj[k];
-        if(!(yr >= 2022) || v == null) return;
+        if(!_sepaAplicada(k) || v == null) return;
         const grade = gradeFromGen(s.gen, yr);
         if(grade == null) return;
         const suf = k.slice(-1); // 'P' (inicio) o 'F' (fin)
@@ -1561,8 +1575,8 @@ function buildColTrayCard() {
   // ── SEPA: claves temporales presentes (solo desde 2022 para vista colegio) ──
   const sLSet = new Set(), sGSet = new Set();
   allSts.forEach(s => {
-    Object.keys(s.sepa.lenguaje).filter(k=>parseInt(k)>=2022).forEach(k => sLSet.add(k));
-    Object.keys(s.sepa.matematica).filter(k=>parseInt(k)>=2022).forEach(k => sGSet.add(k));
+    Object.keys(s.sepa.lenguaje).filter(_sepaAplicada).forEach(k => sLSet.add(k));
+    Object.keys(s.sepa.matematica).filter(_sepaAplicada).forEach(k => sGSet.add(k));
   });
   const _sk = k => k.replace('_P','_0').replace('_F','_1');
   const sLKeys = [...sLSet].sort((a,b)=>_sk(a).localeCompare(_sk(b)));
@@ -3736,8 +3750,8 @@ function buildDiaSepaTrayCurso(curso, students) {
   // ── SEPA: claves temporales presentes en el curso (solo desde 2022) ──────
   const sLSet = new Set(), sGSet = new Set();
   students.forEach(s => {
-    Object.keys(s.sepa.lenguaje).filter(k=>parseInt(k)>=2022).forEach(k => sLSet.add(k));
-    Object.keys(s.sepa.matematica).filter(k=>parseInt(k)>=2022).forEach(k => sGSet.add(k));
+    Object.keys(s.sepa.lenguaje).filter(_sepaAplicada).forEach(k => sLSet.add(k));
+    Object.keys(s.sepa.matematica).filter(_sepaAplicada).forEach(k => sGSet.add(k));
   });
   const _sk = k => k.replace('_P','_0').replace('_F','_1');
   const sLKeys = [...sLSet].sort((a,b)=>_sk(a).localeCompare(_sk(b)));
@@ -6097,8 +6111,8 @@ function renderSepaEstado() {
 
   const _cursoTieneSepaHistorico = gen => EST.some(s =>
     s.gen === gen && s.napsis[CUR_YEAR] && !s.retirado &&
-    (Object.keys(s.sepa.lenguaje   ?? {}).some(k=>parseInt(k)>=2022) ||
-     Object.keys(s.sepa.matematica ?? {}).some(k=>parseInt(k)>=2022)));
+    (Object.keys(s.sepa.lenguaje   ?? {}).some(_sepaAplicada) ||
+     Object.keys(s.sepa.matematica ?? {}).some(_sepaAplicada)));
   const cursosSepa = CURSOS.filter(c => _cursoTieneSepaHistorico(c.gen));
   if(!cursosSepa.length) {
     container.innerHTML = '<p style="color:var(--muted);font-size:13px">Sin datos SEPA de trayectoria disponibles.</p>';
@@ -6200,7 +6214,7 @@ function buildSepaTrayCurso(curso, students) {
   };
   const _keysFor = mat => {
     const set = new Set();
-    students.forEach(s => Object.keys(s.sepa[mat] ?? {}).filter(k=>parseInt(k)>=2022).forEach(k=>set.add(k)));
+    students.forEach(s => Object.keys(s.sepa[mat] ?? {}).filter(_sepaAplicada).forEach(k=>set.add(k)));
     return [...set].sort((a,b)=>_sk(a).localeCompare(_sk(b)));
   };
   const lengKeys = _keysFor('lenguaje');
@@ -6650,7 +6664,7 @@ function _sepaEstudiantesHtml(gradeName) {
   ].map(m => {
     const keySet = new Set();
     students.forEach(s => {
-      Object.keys(s.sepa?.[m.key] ?? {}).forEach(k => { if(parseInt(k) >= 2022) keySet.add(k); });
+      Object.keys(s.sepa?.[m.key] ?? {}).forEach(k => { if(_sepaAplicada(k)) keySet.add(k); });
     });
     const keys = [...keySet].sort((a,b) => {
       const ka = a.replace('_P','_0').replace('_F','_1');
