@@ -6357,6 +6357,16 @@ function buildSepaTrayCurso(curso, students) {
 }
 
 // ── SEPA sub: Resultados ──────────────────────────────────────
+let _sepaResYear = null;   // año visible; por defecto el más reciente
+
+// Las filas se nombran con el curso ACTUAL de la generación; en años anteriores
+// se aclara en qué curso rindió.
+function _sepaCursoRendido(r) {
+  const g = r.grade - (CUR_YEAR - r.year);
+  if(g === r.grade || g < 1) return '';
+  return ` · rindió en ${g <= 8 ? g + '° Básico' : ['I','II','III','IV'][g-9] + '° Medio'}`;
+}
+
 function renderSepaResultados() {
   const container = document.getElementById('sepa-sub-resultados');
   if (!SEPA_PREGUNTA || !SEPA_PREGUNTA.length) {
@@ -6364,8 +6374,14 @@ function renderSepaResultados() {
     return;
   }
 
+  const years = [...new Set(SEPA_PREGUNTA.map(r => r.year))].sort((a,b) => b - a);
+  if(!years.includes(_sepaResYear)) _sepaResYear = years[0];
+  const delAnio = SEPA_PREGUNTA.filter(r => r.year === _sepaResYear);
+  const yearOpts = years.map(y =>
+    `<option value="${y}" ${y === _sepaResYear ? 'selected' : ''}>${y}</option>`).join('');
+
   let tableRows = '';
-  SEPA_PREGUNTA.forEach(r => {
+  delAnio.forEach(r => {
     const lavg = r.lenguaje.length
       ? Math.round(r.lenguaje.reduce((s,o) => s+(o.pct??0),0) / r.lenguaje.length) : null;
     const mavg = r.matematica.length
@@ -6373,20 +6389,25 @@ function renderSepaResultados() {
     const vTag = r.variant
       ? `<span style="font-size:9px;color:var(--muted);margin-left:4px">(Forma ${r.variant})</span>` : '';
     tableRows += `<tr>
-      <td><strong>${r.grade_name}</strong>${vTag}</td>
+      <td><strong>${r.grade_name}</strong>${vTag}<span style="font-size:10px;color:var(--muted)">${_sepaCursoRendido(r)}</span></td>
       <td style="text-align:center;font-weight:600;color:${_sepaOaColor(lavg)}">${lavg != null ? lavg+'%' : '—'}</td>
       <td style="text-align:center;font-weight:600;color:${_sepaOaColor(mavg)}">${mavg != null ? mavg+'%' : '—'}</td>
     </tr>`;
   });
 
-  const cursoOpts = SEPA_PREGUNTA.map(r => {
+  const cursoOpts = delAnio.map(r => {
     const vLabel = r.variant ? ` (Forma ${r.variant})` : '';
-    return `<option value="${r.grade}_${r.variant}">${r.grade_name}${vLabel}</option>`;
+    return `<option value="${r.grade}_${r.variant}">${r.grade_name}${vLabel}${_sepaCursoRendido(r)}</option>`;
   }).join('');
 
   container.innerHTML = `
+    <div style="margin-bottom:16px;display:flex;align-items:center;gap:16px">
+      <span style="font-size:11px;font-family:var(--mono);color:var(--muted);
+        letter-spacing:1px;text-transform:uppercase">Año</span>
+      <select class="course-select" onchange="_sepaResYear=+this.value;renderSepaResultados()">${yearOpts}</select>
+    </div>
     <div class="card mb24">
-      <div class="card-title" style="margin-bottom:16px">Resultados SEPA · Resumen institucional</div>
+      <div class="card-title" style="margin-bottom:16px">Resultados SEPA ${_sepaResYear} · Resumen institucional</div>
       <div style="overflow-x:auto">
       <table class="subj-table" style="width:100%;font-size:12px">
         <thead><tr>
@@ -6418,7 +6439,7 @@ function _renderSepaResumenCurso() {
   const parts = key.split('_');
   const grade = parseInt(parts[0]);
   const variant = parts[1] || '';
-  const rec = SEPA_PREGUNTA.find(r => r.grade === grade && r.variant === variant);
+  const rec = SEPA_PREGUNTA.find(r => r.year === _sepaResYear && r.grade === grade && r.variant === variant);
   if(!rec) { det.innerHTML = ''; return; }
 
   const LENG_LABELS = {
@@ -6451,7 +6472,7 @@ function _renderSepaResumenCurso() {
         padding:1px 7px;margin-left:6px;font-family:var(--mono)">Forma ${rec.variant}</span>` : '';
 
   // ── Estado por eje ──────────────────────────────────────────
-  const estRec = (SEPA_ESTADO || []).find(e => e.grade === grade && e.variant === variant);
+  const estRec = (SEPA_ESTADO || []).find(e => e.year === _sepaResYear && e.grade === grade && e.variant === variant);
   let ejeHtml = '';
   if(estRec) {
     const lEjes = Object.entries(LENG_LABELS).filter(([k]) => k in estRec.lenguaje);
